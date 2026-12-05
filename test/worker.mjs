@@ -1,0 +1,18 @@
+import fs from 'fs';
+const html = `<html><head><link rel="icon" href="/favicon-32.png" sizes="32x32"><link rel="icon" type="image/svg+xml" href="/logo.svg"><link rel='apple-touch-icon' href='https://cdn.example.com/touch.png?v=2&amp;x=1'></head></html>`;
+const png = fs.readFileSync('test/icons/chase.png');
+const calls = [];
+globalThis.caches = { default: { store: new Map(), async match(k){ return this.store.get(k.url)?.clone(); }, async put(k,r){ this.store.set(k.url, r); } } };
+globalThis.fetch = async (url) => { calls.push(String(url));
+  if (url === 'https://example.com/') return new Response(html, { headers: { 'content-type': 'text/html' } });
+  if (url.startsWith('https://cdn.example.com/touch.png')) return new Response(png, { headers: { 'content-type': 'image/png' } });
+  if (url.includes('google.com/s2') && url.includes('nosite')) return new Response('x', { status: 404 });
+  return new Response('nope', { status: 404 }); };
+const { default: w, iconLinks } = await import('../worker/icon-worker.js');
+const ctx = { waitUntil: (p) => p };
+let r = await w.fetch(new Request('https://icons.test/?domain=example.com'), {}, ctx);
+console.log('example.com', r.status, r.headers.get('content-type'), r.headers.get('x-icon-source'), r.headers.get('access-control-allow-origin'), (await r.arrayBuffer()).byteLength);
+console.log('links', iconLinks(html, 'https://example.com/'));
+calls.length = 0; r = await w.fetch(new Request('https://icons.test/?domain=example.com'), {}, ctx); console.log('cached', r.status, 'network calls', calls.length);
+r = await w.fetch(new Request('https://icons.test/?domain=nosite.example'), {}, ctx); console.log('missing', r.status);
+r = await w.fetch(new Request('https://icons.test/?domain=../etc'), {}, ctx); console.log('bad', r.status);

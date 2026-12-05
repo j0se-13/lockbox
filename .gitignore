@@ -1,0 +1,8 @@
+node_modules/
+src-tauri/target/
+src-tauri/gen/
+dist-app/
+dist/Lockbox.test.html
+test/shots/
+*.kdbx
+*.kdbx.bak

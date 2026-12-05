@@ -1,0 +1,16 @@
+import * as V from '../src/vault.js'; import fs from 'fs';
+const db = await V.create('X', 'pw123456', null);
+const f = V.createFolder(db, 'Work');
+const e = V.createEntry(db, f.uuid.id); const d = V.blankDraft('login', f.uuid.id); d.title='GitHub'; d.fields.Password='abc'; d.favorite=true; V.applyDraft(db,e,d,{isNew:true});
+const c = V.duplicate(db, e); console.log('dup', V.get(c,'Title'), c.uuid.id !== e.uuid.id, V.isFavorite(c), c.parentGroup.name);
+const nm = await V.addAttachment(db, e, 'scan.txt', new TextEncoder().encode('hello passport').buffer);
+const nm2 = await V.addAttachment(db, e, 'scan.txt', new TextEncoder().encode('second').buffer);
+console.log('att', nm, nm2, V.attachments(e).map(a=>a.name+':'+new TextDecoder().decode(a.get())));
+V.removeAttachment(e, nm2);
+V.renameFolder(db, f.uuid.id, 'Work stuff');
+console.log('pw check', await V.checkMasterPassword(db,'pw123456'), await V.checkMasterPassword(db,'nope'));
+console.log('brands', V.cardBrand('4111 1111'), V.cardBrand('5500'), V.cardBrand('3782'), V.cardBrand('6011'));
+const f2 = V.createFolder(db, 'Old'); const e2 = V.createEntry(db, f2.uuid.id); V.applyDraft(db,e2,{...V.blankDraft('note',f2.uuid.id), title:'old note', notes:'x'},{isNew:true});
+V.trashFolder(db, f2.uuid.id);
+console.log('trash', V.trashEntries(db).map(x=>V.get(x,'Title')), 'folders', V.folders(db).map(x=>x.name));
+fs.writeFileSync('/tmp/extra.kdbx', Buffer.from(await V.save(db)));
