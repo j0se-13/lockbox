@@ -3,6 +3,8 @@
 // the vault file, shows the tray, and registers the quick-open shortcut.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod kpxc;
+
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use serde::Serialize;
 use std::{fs, path::PathBuf, time::UNIX_EPOCH};
@@ -69,6 +71,11 @@ fn launch_path() -> Option<String> {
     std::env::args().skip(1).find(|a| a.to_lowercase().ends_with(".kdbx"))
 }
 
+#[tauri::command]
+fn quit_app(app: AppHandle) {
+    app.exit(0);
+}
+
 fn show_main(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.unminimize();
@@ -99,7 +106,18 @@ fn main() {
                 })
                 .build(),
         )
-        .invoke_handler(tauri::generate_handler![read_file, write_file, file_mtime, launch_path])
+        .invoke_handler(tauri::generate_handler![
+            read_file,
+            write_file,
+            file_mtime,
+            launch_path,
+            quit_app,
+            kpxc::kpxc_find,
+            kpxc::kpxc_running,
+            kpxc::kpxc_open,
+            kpxc::kpxc_lock,
+            kpxc::kpxc_close
+        ])
         .setup(|app| {
             // Ctrl+Shift+Space (Cmd+Shift+Space on Mac) brings Lockbox up with search focused.
             let _ = app.global_shortcut().register("CommandOrControl+Shift+Space");
@@ -119,8 +137,13 @@ fn main() {
                         let _ = app.emit("lock", ());
                     }
                     "quit" => {
-                        let _ = app.emit("lock", ());
-                        app.exit(0);
+                        // let the window lock first (and lock/close KeePassXC if set), then exit
+                        let _ = app.emit("quit-requested", ());
+                        let h = app.clone();
+                        std::thread::spawn(move || {
+                            std::thread::sleep(std::time::Duration::from_secs(4));
+                            h.exit(0);
+                        });
                     }
                     _ => {}
                 })

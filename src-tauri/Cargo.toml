@@ -1,6 +1,6 @@
 [package]
 name = "lockbox"
-version = "1.0.0"
+version = "1.1.0"
 description = "Lockbox — a password manager for KeePass (.kdbx) vaults"
 edition = "2021"
 

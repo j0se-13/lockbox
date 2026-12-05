@@ -108,13 +108,46 @@ export function questionsOf(e) {
 }
 
 /** Fields that are not part of the item type's layout (kept and shown as "other fields"). */
+// KeePassXC keeps some of its own data in entry fields: passkeys, browser settings, and
+// extra website URLs. Lockbox shows what is useful, hides the rest, and never drops any of it.
+const URL_RE = /^KP2A_URL(_\d+)?$/;
+const INTERNAL_RE = /^(KPEX_|KPXC_|KPH: |KeePassXC-Browser Settings$|KeePassHttp Settings$|_etm_)/;
+export const isInternalField = (k) => INTERNAL_RE.test(k);
+
+/** Extra websites KeePassXC's browser extension also fills on (KP2A_URL, KP2A_URL_1, …). */
+export function urlsOf(e) {
+  return [...e.fields.keys()].filter((k) => URL_RE.test(k))
+    .sort((a, b) => (+(a.split('_')[2] || 0)) - (+(b.split('_')[2] || 0)))
+    .map((k) => get(e, k)).filter(Boolean);
+}
+
+/** A passkey saved by KeePassXC (sign-in without a password). */
+export function passkeyOf(e) {
+  const rp = get(e, 'KPEX_PASSKEY_RELYING_PARTY');
+  if (!rp && !e.fields.has('KPEX_PASSKEY_PRIVATE_KEY_PEM')) return null;
+  return { site: rp, username: get(e, 'KPEX_PASSKEY_USERNAME') };
+}
+
+export function expiryOf(e) {
+  if (!e.times.expires || !e.times.expiryTime) return null;
+  const at = new Date(e.times.expiryTime);
+  return { at, expired: at.getTime() <= Date.now() };
+}
+const isoDay = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+function hiddenFieldsOf(e) {
+  const out = [];
+  for (const [k, v] of e.fields) if (INTERNAL_RE.test(k)) out.push({ name: k, value: str(v), secret: v instanceof PV });
+  return out;
+}
+
 export function customFieldsOf(e) {
   const type = typeOf(e);
   const t = TYPES[type];
   const known = new Set([...BUILTIN, ...t.fields.map((f) => f.key), ...(type === 'login' ? [...OTP_LEGACY, 'otp'] : [])]);
   const out = [];
   for (const [k, v] of e.fields) {
-    if (known.has(k) || Q_RE.test(k) || A_RE.test(k)) continue;
+    if (known.has(k) || Q_RE.test(k) || A_RE.test(k) || URL_RE.test(k) || INTERNAL_RE.test(k)) continue;
     out.push({ name: k, value: str(v), secret: v instanceof PV });
   }
   return out;
@@ -137,6 +170,9 @@ export function draftFrom(e, group) {
     tags: e.tags.join(', '),
     favorite: isFavorite(e),
     otpOpts,
+    urls: urlsOf(e),
+    expires: expiryOf(e) ? isoDay(expiryOf(e).at) : '',
+    hidden: hiddenFieldsOf(e),
     group: group?.uuid.id || e.parentGroup?.uuid.id,
   };
 }
@@ -144,10 +180,10 @@ export function draftFrom(e, group) {
 export function blankDraft(type, groupId) {
   const fields = {};
   for (const f of TYPES[type].fields) fields[f.key] = '';
-  return { type, title: '', fields, questions: [], custom: [], notes: '', tags: '', favorite: false, group: groupId, otpOpts: type === 'login' ? { ...OTP_DEFAULTS } : undefined };
+  return { type, title: '', fields, questions: [], custom: [], notes: '', tags: '', favorite: false, group: groupId, otpOpts: type === 'login' ? { ...OTP_DEFAULTS } : undefined, urls: [], expires: '', hidden: [] };
 }
 
-const norm = (d) => JSON.stringify({ ...d, questions: d.questions.filter((q) => q.q || q.a), custom: d.custom.filter((c) => c.name) });
+const norm = (d) => JSON.stringify({ ...d, questions: d.questions.filter((q) => q.q || q.a), custom: d.custom.filter((c) => c.name), urls: (d.urls || []).map((u) => u.trim()).filter(Boolean) });
 export const draftChanged = (a, b) => norm(a) !== norm(b);
 
 export function applyDraft(db, e, d, { isNew }) {
@@ -176,7 +212,11 @@ export function applyDraft(db, e, d, { isNew }) {
     setField(e, `Security Question ${n}`, q.q || `Question ${n}`);
     setField(e, `Security Answer ${n}`, q.a || '', true);
   }
-  for (const c of d.custom) if (c.name && !BUILTIN.has(c.name)) setField(e, c.name, c.value, c.secret);
+  for (const c of d.custom) if (c.name && !BUILTIN.has(c.name) && !URL_RE.test(c.name)) setField(e, c.name, c.value, c.secret);
+  for (const f of d.hidden || []) setField(e, f.name, f.value, f.secret);
+  (d.urls || []).map((u) => u.trim()).filter(Boolean).forEach((u, i) => setField(e, i ? `KP2A_URL_${i}` : 'KP2A_URL', u));
+  if (d.expires) { e.times.expires = true; e.times.expiryTime = new Date(`${d.expires}T00:00:00`); }
+  else if (e.times.expires) { e.times.expires = false; }
   setField(e, 'Notes', d.notes);
   e.tags = d.tags.split(',').map((s) => s.trim()).filter(Boolean);
   e.icon = { login: 0, card: 66, identity: 9, note: 2 }[d.type] ?? 0;

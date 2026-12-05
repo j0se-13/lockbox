@@ -10,6 +10,7 @@ A clean, fast password manager for **KeePass (.kdbx)** vaults. Your passwords st
 - Site logos saved inside the vault (via your own icon server, see `worker/`)
 - Keyboard first: `Ctrl K` search, `Ctrl C` copy password, `Ctrl Shift C` username, `Ctrl Alt C` code, `?` for all shortcuts
 - Saves straight to the file and merges changes made on your phone
+- Works hand in hand with KeePassXC: the desktop app opens KeePassXC already unlocked (for browser autofill) and locks or closes it with Lockbox. KeePassXC passkeys, extra URLs and expiry dates show up in Lockbox and are kept on every edit
 
 ## Get it
 

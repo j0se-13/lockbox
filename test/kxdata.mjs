@@ -1,0 +1,12 @@
+import os from 'os';
+import * as V from '../src/vault.js'; import fs from 'fs';
+const p = os.tmpdir() + '/kxdata.kdbx';
+const db = await V.open(new Uint8Array(fs.readFileSync(p)).buffer, 'kxpass');
+const e = V.liveEntries(db)[0];
+console.log('urls', V.urlsOf(e), 'passkey', V.passkeyOf(e), 'expired', V.expiryOf(e)?.expired, 'custom shown', V.customFieldsOf(e).map(c => c.name));
+const d = V.draftFrom(e); d.fields.UserName = 'jose2'; d.urls.push('https://api.github.com'); d.expires = '2030-01-15';
+V.applyDraft(db, e, d, { isNew: false });
+fs.writeFileSync(os.tmpdir() + '/kxdata2.kdbx', Buffer.from(await V.save(db)));
+const db2 = await V.open(new Uint8Array(fs.readFileSync(os.tmpdir() + '/kxdata2.kdbx')).buffer, 'kxpass');
+const e2 = V.liveEntries(db2)[0];
+console.log('after edit: user', V.get(e2,'UserName'), 'urls', V.urlsOf(e2), 'passkey', V.passkeyOf(e2), 'pem kept', V.get(e2,'KPEX_PASSKEY_PRIVATE_KEY_PEM').length > 20, 'browser settings kept', V.get(e2,'KeePassXC-Browser Settings'), 'tags', e2.tags, 'expiry', V.expiryOf(e2));

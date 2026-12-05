@@ -87,6 +87,9 @@ const DEFAULTS = {
   clipSec: 30,
   theme: 'system',
   accent: 'blue',
+  kpxcUnlock: 'on', // desktop: open KeePassXC unlocked when Lockbox unlocks
+  kpxcOnLock: 'close', // 'close' | 'lock' | 'none'
+  kpxcPath: '',
   answerStyle: 'words',
   sort: 'az',
   iconSource: 'ddg', // 'server' | 'ddg' | 'off'
@@ -546,6 +549,34 @@ async function unlock(password) {
   enterVault(db, p.handle || null, p.name, file.lastModified);
   if (p.handle) idb.set('vault', storable(p.handle));
   if (S.keyPending?.handle) idb.set('keyfile', storable(S.keyPending.handle)); else idb.del('keyfile');
+  if (DESKTOP && p.handle?.__path) kpxcOpenUnlocked(p.handle.__path, password, S.keyPending?.handle?.__path);
+}
+
+// ============================================================ KeePassXC (desktop app)
+// Lockbox opens KeePassXC already unlocked (so its browser extension can fill passwords),
+// and locks or closes it when Lockbox locks. The password goes to KeePassXC over a pipe.
+let kpxcInfo;
+async function kpxcFind(force) {
+  if (!DESKTOP) return null;
+  if (kpxcInfo === undefined || force) kpxcInfo = await window.__TAURI__.core.invoke('kpxc_find', { custom: settings.kpxcPath || null }).catch(() => null);
+  return kpxcInfo;
+}
+async function kpxcOpenUnlocked(db, password, keyfile) {
+  if (settings.kpxcUnlock !== 'on') return;
+  const info = await kpxcFind();
+  if (!info) return;
+  try {
+    const r = await window.__TAURI__.core.invoke('kpxc_open', { exe: info.path, db, password, keyfile: keyfile || null, minimized: info.minimized });
+    if (r === 'busy') toast('KeePassXC is busy (maybe unsaved changes), so Lockbox left it alone. Unlock it there.');
+  } catch (err) { toast(String(err), 'bad'); }
+}
+async function kpxcAfterLock() {
+  if (!DESKTOP || settings.kpxcOnLock === 'none') return;
+  const info = await kpxcFind();
+  if (!info) return;
+  const inv = window.__TAURI__.core.invoke;
+  if (settings.kpxcOnLock === 'lock') await inv('kpxc_lock', { exe: info.path }).catch(() => {});
+  else await inv('kpxc_close').catch(() => {});
 }
 
 async function createVault(name, pw, pw2) {
@@ -579,6 +610,7 @@ function enterVault(db, handle, name, mtime) {
 
 async function lock(reason) {
   if (!S.db) return;
+  kpxcAfterLock();
   // finish every pending save first (a second edit can queue another save)
   for (let i = 0; i < 3 && (S.saving || (S.dirty && S.handle)); i++) await (S.saving || saveNow());
   if (S.dirty) {
@@ -860,6 +892,7 @@ const ISSUE = {
   http: { label: 'HTTP', cls: 'warn' },
   old: { label: 'OLD', cls: 'warn' },
   answers: { label: 'Q&A', cls: 'warn' },
+  expired: { label: 'EXPIRED', cls: 'warn' },
 };
 function rowPill(e) {
   const iss = audit().byEntry.get(e);
@@ -912,6 +945,7 @@ function renderList() {
       group('reused', 'Reused', (e) => { const n = a.reuseCount.get(V.get(e, 'Password')) - 1; return `Shared with ${n} other item${n > 1 ? 's' : ''}`; }),
       group('answers', 'Guessable answers', () => 'Security answer looks real'),
       group('insecure', 'Unsecured sites', (e) => `${hostOf(V.get(e, 'URL'))} uses http://`),
+      group('expired', 'Expired', (e) => `Expired ${fmtDay(V.expiryOf(e).at)}`),
       group('old', 'Older than a year', (e) => `Set ${fmtDay(V.passwordSetAt(e))}`),
     ].filter(Boolean);
     if (!body.length) body = h('div', { class: 'list-empty' }, icon('shield', 30), h('p', null, 'Nothing to fix. Nice.'));
@@ -1086,6 +1120,7 @@ const ISSUE_TEXT = {
   http: ['This site is saved with http://.', 'Check whether it supports https://.'],
   old: ['This password is over a year old.', 'Banks and email are top targets: rotate it.'],
   answers: ['A security answer here looks real.', 'Real answers can be looked up. Generate a fake one.'],
+  expired: ['This item has expired.', 'You (or KeePassXC) set an expiry date for it. Change the password, then clear or move the date.'],
 };
 
 function itemView(e) {
@@ -1102,6 +1137,19 @@ function itemView(e) {
     if (!value) return null;
     return fieldRow(e, { label: f.label, value, secret: f.secret, kind: f.kind, userInputs });
   });
+  const urls = V.urlsOf(e);
+  if (urls.length) {
+    const at = main.findIndex((r) => r && r.querySelector('.url-c'));
+    main.splice(at >= 0 ? at + 1 : main.length, 0, h('div', { class: 'field static' },
+      h('div', { class: 'f-main' }, h('div', { class: 'lb' }, 'also fills on'),
+        h('div', { class: 'url-list' }, urls.map((u) => h('a', { class: 'url-chip', href: /^[a-z]+:\/\//i.test(u) ? u : `https://${u}`, target: '_blank', rel: 'noopener noreferrer', title: u }, urlDisplay(u)))))));
+  }
+  const pk = V.passkeyOf(e);
+  if (pk) main.push(h('div', { class: 'field static' },
+    h('div', { class: 'f-main' }, h('div', { class: 'lb' }, 'passkey'),
+      h('div', { class: 'f-value passkey' }, h('span', { class: 'pk-badge' }, icon('key', 13), 'Passkey'), h('span', null, [pk.site, pk.username].filter(Boolean).join(' · ') || 'Saved'))),
+    h('div', { class: 'f-actions' }, h('span', { class: 'mono faint small', title: 'Passkeys are used by KeePassXC’s browser extension. They can’t be copied.' }, 'VIA KEEPASSXC'))));
+  const exp = V.expiryOf(e);
   const qs = V.questionsOf(e).map((q, i) => fieldRow(e, { label: q.q || `Question ${i + 1}`, value: q.a, secret: true, plain: true }));
   const custom = V.customFieldsOf(e).map((c) => fieldRow(e, { label: c.name, value: c.value, secret: c.secret, plain: true }));
   const files = V.attachments(e);
@@ -1136,7 +1184,7 @@ function itemView(e) {
       h('div', { class: 'item-head' },
         trashed ? avatar(e, 60) : h('button', { type: 'button', class: 'avatar-btn', title: 'Change icon', 'aria-label': 'Change icon', onClick: () => openIconMenu(e) }, avatar(e, 60)),
         h('div', { class: 'item-title' }, h('h1', null, title),
-          h('div', { class: 'lb' }, [T.label, type === 'card' ? V.cardBrand(V.get(e, 'Card Number')) : null, folder, trashed ? 'In trash' : `Edited ${relTime(e.times.lastModTime)}`].filter(Boolean).join(' · ')))),
+          h('div', { class: 'lb' }, [T.label, type === 'card' ? V.cardBrand(V.get(e, 'Card Number')) : null, folder, trashed ? 'In trash' : `Edited ${relTime(e.times.lastModTime)}`, exp && !exp.expired ? `Expires ${fmtDay(exp.at)}` : null].filter(Boolean).join(' · ')))),
       type === 'card' ? cardFace(e) : null,
       card(null, main, 'fields'),
       issues.length ? h('div', { class: 'banner' },
@@ -1351,7 +1399,13 @@ function editorView() {
     else if (f.secret) control = secretInput(d.fields[f.key], set, { placeholder: f.placeholder || '', inputmode: f.inputmode, 'aria-label': f.label });
     else control = input(attrs);
     return h('div', { class: 'ed-field' }, h('label', { class: 'f-label' }, f.label), control,
-      null);
+      f.key === 'URL' && d.type === 'login' ? h('div', { class: 'more-urls' },
+        (d.urls ||= []).map((u, i) => h('div', { class: 'q-row' },
+          input({ value: u, placeholder: 'https://', 'aria-label': `Extra website ${i + 1}`, onInput: (ev) => (d.urls[i] = ev.target.value) }),
+          iconBtn('x', 'Remove website', () => { d.urls.splice(i, 1); rerender(); }))),
+        h('button', { type: 'button', class: 'link small-link', onClick: () => { d.urls.push(''); rerender(); [...document.querySelectorAll('.more-urls input')].pop()?.focus(); } },
+          '+ Another website for this login'),
+        d.urls.length ? h('p', { class: 'hint' }, 'KeePassXC’s browser extension fills this login on these sites too.') : null) : null);
   });
 
   const questions = T.questions ? h('div', { class: 'section' },
@@ -1372,7 +1426,7 @@ function editorView() {
             ans.input.type = 'text';
           } }, icon('dice', 15), 'Generate')));
     }),
-    h('button', { type: 'button', class: 'btn small', onClick: () => { d.questions.push({ q: '', a: G.answer({ style: settings.answerStyle }) }); rerender(); setTimeout(() => [...document.querySelectorAll('.q-edit input[list]')].pop()?.focus(), 0); } },
+    h('button', { type: 'button', class: 'btn small', onClick: () => { d.questions.push({ q: '', a: G.answer({ style: settings.answerStyle }) }); rerender(); [...document.querySelectorAll('.q-edit input[list]')].pop()?.focus(); } },
       icon('plus', 14), 'Add security question'),
     S.edit.changedAnswers?.size ? h('p', { class: 'hint warn' }, 'New answers are shown above. Change them on the website too before you save.') : null) : null;
 
@@ -1405,6 +1459,10 @@ function editorView() {
     h('div', { class: 'section ed-grid' },
       h('div', { class: 'ed-field' }, h('label', { class: 'f-label' }, 'folder'),
         h('select', { 'aria-label': 'Folder', onChange: (ev) => (d.group = ev.target.value) }, folderOpts.map((f) => h('option', { value: f.id, selected: f.id === d.group }, f.name)))),
+      h('div', { class: 'ed-field' }, h('label', { class: 'f-label' }, 'expires'),
+        h('div', { class: 'q-row' },
+          h('input', { type: 'date', value: d.expires || '', 'aria-label': 'Expiry date', onInput: (ev) => (d.expires = ev.target.value) }),
+          d.expires ? iconBtn('x', 'No expiry', () => { d.expires = ''; rerender(); }) : null)),
       h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: d.favorite, onChange: (ev) => (d.favorite = ev.target.checked) }), icon('star', 15), 'Favorite')),
   );
 }
@@ -1463,7 +1521,7 @@ function openGenerator() {
 // ============================================================ watchtower
 function audit() {
   if (auditCache && auditCache.db === S.db && auditCache.hibp === S.hibp) return auditCache.res;
-  const res = { weak: [], reused: [], compromised: [], answers: [], insecure: [], old: [], total: 0, healthy: 0, score: 100,
+  const res = { weak: [], reused: [], compromised: [], answers: [], insecure: [], old: [], expired: [], total: 0, healthy: 0, score: 100,
     reuseCount: new Map(), groups: [], byEntry: new Map() };
   const byPw = new Map();
   const flag = (e, k) => { if (!res.byEntry.has(e)) res.byEntry.set(e, []); res.byEntry.get(e).push(k); };
@@ -1489,6 +1547,7 @@ function audit() {
       if (set && Date.now() - new Date(set).getTime() > 365 * 864e5) { res.old.push(e); flag(e, 'old'); }
     }
     if (V.questionsOf(e).some((q) => q.a && (q.a.length < 10 || strengthCached(q.a).score <= 2))) { res.answers.push(e); flag(e, 'answers'); }
+    if (V.expiryOf(e)?.expired) { res.expired.push(e); flag(e, 'expired'); }
   }
   for (const [pw, list] of byPw) if (list.length > 1) { res.reuseCount.set(pw, list.length); res.groups.push({ pw, list: list.slice().sort(byTitle) }); }
   res.groups.sort((a, b) => b.list.length - a.list.length);
@@ -1510,7 +1569,7 @@ const maskPw = (pw) => (pw.length <= 4 ? '••••' : `${pw.slice(0, 2)}${'�
 function watchtowerSummary() {
   const a = audit();
   const kpi = (label, n, sub, cls) => h('div', { class: 'kpi' }, h('span', { class: 'lb' }, label), h('span', { class: `kpi-v mono ${n === 0 ? 'ok' : cls}` }, n), h('span', { class: 'mono faint small' }, sub));
-  const order = ['leaked', 'weak', 'reused', 'answers', 'http', 'old'];
+  const order = ['leaked', 'weak', 'reused', 'expired', 'answers', 'http', 'old'];
   const ranked = [...a.byEntry.entries()]
     .map(([e, iss]) => ({ e, iss, r: Math.min(...iss.map((k) => order.indexOf(k))) }))
     .sort((x, y) => x.r - y.r || y.iss.length - x.iss.length || byTitle(x.e, y.e)).slice(0, 6);
@@ -1521,6 +1580,7 @@ function watchtowerSummary() {
     answers: 'A security answer looks real or short',
     http: `${hostOf(V.get(e, 'URL'))} is saved with http://`,
     old: `Unchanged since ${fmtMonth(V.passwordSetAt(e))}`,
+    expired: `Expired ${fmtDay(V.expiryOf(e)?.at)}`,
   })[k];
   const seg = (n, cls) => (n ? h('i', { class: cls, style: `flex:${n}` }) : null);
   const leakedN = S.hibp ? a.compromised.length : null;
@@ -1655,6 +1715,36 @@ async function emptyTrash() {
   renderAll();
 }
 
+function kpxcSettings() {
+  const sel = (label, key, options) => h('label', { class: 'set-row' }, h('span', null, label),
+    h('select', { onChange: (ev) => { settings[key] = ev.target.value; saveSettings(); } },
+      options.map(([v, l]) => h('option', { value: v, selected: settings[key] === v }, l))));
+  const status = h('div', { class: 'kx-status small' }, 'Looking for KeePassXC…');
+  const show = (info) => status.replaceChildren(info
+    ? h('span', null, h('i', { class: 'dot ok' }), ` KeePassXC ${info.version || ''} found`, h('span', { class: 'faint mono' }, ` · ${info.path}`))
+    : h('span', null, h('i', { class: 'dot pend' }), ' KeePassXC isn’t installed where Lockbox looks. ',
+      h('button', { type: 'button', class: 'link', onClick: async () => {
+        const path = await window.__TAURI__.dialog.open({ multiple: false, directory: false });
+        if (!path) return;
+        settings.kpxcPath = typeof path === 'string' ? path : path.path;
+        saveSettings();
+        show(await kpxcFind(true));
+      } }, 'Choose KeePassXC…')));
+  kpxcFind(true).then(show);
+  return [
+    h('div', { class: 'section-title' }, 'KeePassXC'),
+    status,
+    sel('When Lockbox unlocks', 'kpxcUnlock', [['on', 'Open KeePassXC unlocked'], ['off', 'Leave KeePassXC alone']]),
+    sel('When Lockbox locks or quits', 'kpxcOnLock', [['close', 'Close KeePassXC too'], ['lock', 'Lock KeePassXC'], ['none', 'Leave KeePassXC alone']]),
+    h('details', { class: 'kx-tips' }, h('summary', null, 'Recommended KeePassXC settings'),
+      h('ol', null,
+        h('li', null, h('b', null, 'General → File Management:'), ' turn on “Automatically save after every change” and “Automatically reload the database when modified externally”.'),
+        h('li', null, h('b', null, 'General → Startup:'), ' turn on “Minimize window at application startup” so it opens quietly in the tray.'),
+        h('li', null, h('b', null, 'Browser Integration:'), ' turn it on for your browser and install the KeePassXC-Browser extension. That is what fills passwords on websites.'),
+        h('li', null, 'Edits from either app show up in the other: KeePassXC reloads the file, and Lockbox merges changes when you switch back to it.'))),
+  ];
+}
+
 function openSettings() {
   const sel = (label, key, options, after) => h('label', { class: 'set-row' }, h('span', null, label),
     h('select', { onChange: (ev) => { settings[key] = isNaN(+ev.target.value) ? ev.target.value : +ev.target.value; saveSettings(); after?.(); } },
@@ -1689,6 +1779,7 @@ function openSettings() {
           } catch (err) { iconMsg.textContent = err.message; }
           btn.disabled = false;
         } }, 'Get all icons'))),
+    DESKTOP ? kpxcSettings() : null,
     h('div', { class: 'section-title' }, 'Appearance'),
     sel('Theme', 'theme', [['system', 'Match system'], ['light', 'Light'], ['dark', 'Dark']], applyTheme),
     sel('Accent color', 'accent', Object.entries(ACCENTS).map(([k, v]) => [k, v[0]]), applyTheme),
@@ -1830,6 +1921,11 @@ document.addEventListener('keydown', (ev) => {
 function desktopEvents() {
   const ev = window.__TAURI__.event;
   ev.listen('lock', () => { if (S.db) lock(); });
+  ev.listen('quit-requested', async () => {
+    if (S.db) await lock();
+    else await kpxcAfterLock();
+    window.__TAURI__.core.invoke('quit_app');
+  });
   ev.listen('quick-search', () => {
     if (S.db) { $('#search')?.focus(); $('#search')?.select(); } else $('.lock input[type=password]')?.focus();
   });
