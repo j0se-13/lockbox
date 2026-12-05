@@ -1,3 +1,4 @@
+import os from 'os';
 import * as V from '../src/vault.js';
 import fs from 'fs';
 const t0=Date.now();
@@ -18,7 +19,7 @@ const c = V.createEntry(db); const dc=V.blankDraft('card'); dc.title='Visa'; dc.
 const n = V.createEntry(db); const dn=V.blankDraft('note'); dn.title='Wifi'; dn.notes='pw: abc'; V.applyDraft(db,n,dn,{isNew:true});
 V.trash(db, n);
 const buf = await V.save(db);
-fs.writeFileSync('/tmp/lb_test.kdbx', Buffer.from(buf));
+fs.writeFileSync(os.tmpdir() + '/lb_test.kdbx', Buffer.from(buf));
 console.log('saved', buf.byteLength, 'bytes in', Date.now()-t0, 'ms;', V.kdfInfo(db));
 const db2 = await V.open(buf, 'correct horse battery');
 const e2 = V.liveEntries(db2).find(x=>V.get(x,'Title')==='Chase');

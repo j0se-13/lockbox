@@ -1,3 +1,4 @@
+import os from 'os';
 import * as V from '../src/vault.js'; import fs from 'fs';
 const db = await V.create('X', 'pw123456', null);
 const f = V.createFolder(db, 'Work');
@@ -13,4 +14,4 @@ console.log('brands', V.cardBrand('4111 1111'), V.cardBrand('5500'), V.cardBrand
 const f2 = V.createFolder(db, 'Old'); const e2 = V.createEntry(db, f2.uuid.id); V.applyDraft(db,e2,{...V.blankDraft('note',f2.uuid.id), title:'old note', notes:'x'},{isNew:true});
 V.trashFolder(db, f2.uuid.id);
 console.log('trash', V.trashEntries(db).map(x=>V.get(x,'Title')), 'folders', V.folders(db).map(x=>x.name));
-fs.writeFileSync('/tmp/extra.kdbx', Buffer.from(await V.save(db)));
+fs.writeFileSync(os.tmpdir() + '/extra.kdbx', Buffer.from(await V.save(db)));
