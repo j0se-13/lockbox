@@ -104,6 +104,7 @@ const DEFAULTS = {
   kpxcPath: '',
   answerStyle: 'words',
   sort: 'az',
+  iconSource: 'ddg', // 'server' | 'ddg' | 'off'
   iconServer: '',
   gen: { mode: 'random', length: 20, digits: true, symbols: true, avoidAmbiguous: false, words: 4, separator: '-', capitalize: true, number: true },
 };
@@ -263,6 +264,10 @@ function avatar(e, size = 32) {
   let src = null;
   const stored = e.uuid && S.db ? V.iconOf(S.db, e) : null;
   if (stored) src = iconUrl(stored);
+  else if (type === 'login' && settings.iconSource === 'ddg') {
+    const d = V.domainOf(V.get(e, 'URL'));
+    if (d) src = `https://icons.duckduckgo.com/ip3/${d}.ico`;
+  }
   if (src) {
     const img = h('img', { alt: '', src, referrerpolicy: 'no-referrer', draggable: 'false' });
     const ready = () => {
@@ -356,7 +361,7 @@ async function getIcons(entries, onProgress) {
 }
 
 async function autoIcon(e) {
-  if (!settings.iconServer.trim() || !iconWanted(S.db, e)) return;
+  if (settings.iconSource !== 'server' || !settings.iconServer || !iconWanted(S.db, e)) return;
   const db = S.db;
   // also fill in other items for the same site that have no icon yet
   const d = iconWanted(db, e);
@@ -390,11 +395,11 @@ async function openIconMenu(e) {
     } catch { toast('Couldn’t read that image', 'bad'); return false; }
   } });
   if (ic) actions.push({ label: 'Remove icon', cls: 'danger-ghost', onClick: () => { V.clearIcon(S.db, e); done(); } });
-  await modal('KeePassXC icon', h('div', { class: 'icon-preview' }, ic ? avatar(e, 64) : null,
-    h('p', { class: 'small muted' }, 'This is the icon KeePassXC and KeePassium show for this item. Lockbox itself doesn’t show icons. ',
-      d && settings.iconServer.trim() ? `Get the logo for ${d} from your icon server, or upload any image.`
-        : d ? 'To download site logos, set up your icon server in Settings. You can also upload any image.'
-          : 'Upload any image to use.')), actions);
+  await modal('Item icon', h('div', { class: 'icon-preview' }, avatar(e, 64),
+    h('p', { class: 'small muted' }, d && settings.iconSource === 'server' && settings.iconServer
+      ? `Lockbox downloads the logo for ${d} through your icon server and saves it inside your vault, so it also shows up in KeePassXC and KeePassium.`
+      : d ? 'Logos shown now come from DuckDuckGo and aren’t saved. To save them in your vault so KeePassXC and KeePassium show them too, use Download favicon in KeePassXC or set up an icon server in Settings. You can also upload any image.'
+        : 'Upload any image to use as this item’s icon.')), actions);
 }
 
 function hostOf(url) {
@@ -923,6 +928,7 @@ function listRow(e, note) {
   let w;
   return h('div', { class: `row ${S.sel === e.uuid.id ? 'sel' : ''}`, 'data-id': e.uuid.id, role: 'button', tabindex: '0',
     onClick: () => select(e.uuid.id), onKeydown: (ev) => { if (ev.key === 'Enter' && ev.target === ev.currentTarget) select(e.uuid.id); } },
+    avatar(e, 36),
     h('span', { class: 'row-text' },
       h('span', { class: 'row-title' }, V.get(e, 'Title') || 'Untitled', V.isFavorite(e) ? h('span', { class: 'fav-dot', title: 'Favorite' }, icon('star', 11)) : null),
       h('span', { class: 'row-sub mono' }, note || subtitle(e) || '\u00a0')),
@@ -1182,7 +1188,7 @@ function itemView(e) {
       moreMenu([
         ['copy', 'Duplicate', () => duplicateItem(e)],
         ['paperclip', 'Attach a file…', () => attachFile(e)],
-        ['grid', 'KeePassXC icon…', () => openIconMenu(e)],
+        ['grid', 'Change icon…', () => openIconMenu(e)],
         ['trash', 'Move to Trash', () => trashItem(e), 'danger'],
       ]),
       h('button', { type: 'button', class: 'btn', onClick: () => startEdit(e), title: 'Edit (Enter)' }, 'Edit'),
@@ -1199,6 +1205,7 @@ function itemView(e) {
     topbar([viewTitle(), folder, title], actions),
     h('div', { class: 'item' },
       h('div', { class: 'item-head' },
+        trashed ? avatar(e, 60) : h('button', { type: 'button', class: 'avatar-btn', title: 'Change icon', 'aria-label': 'Change icon', onClick: () => openIconMenu(e) }, avatar(e, 60)),
         h('div', { class: 'item-title' }, h('h1', null, title),
           h('div', { class: 'lb' }, [T.label, type === 'card' ? V.cardBrand(V.get(e, 'Card Number')) : null, folder, trashed ? 'In trash' : `Edited ${relTime(e.times.lastModTime)}`, exp && !exp.expired ? `Expires ${fmtDay(exp.at)}` : null].filter(Boolean).join(' · ')))),
       type === 'card' ? cardFace(e) : null,
@@ -1463,6 +1470,7 @@ function editorView() {
       if (ev.key === 'Escape' && !ev.target.closest('.gen-pop')) { ev.preventDefault(); cancelEdit(); }
     } },
     h('div', { class: 'item-head' },
+      avatar((!isNew && V.findEntry(S.db, S.edit.entryId)) || { customData: new Map([['Lockbox.Type', { value: d.type }]]), fields: new Map([['Title', d.title || V.TYPES[d.type].label]]), tags: [] }, 60),
       h('div', { class: 'item-title' },
         input({ value: d.title, class: 'title-input', placeholder: `${T.label} name`, 'aria-label': 'Title', onInput: (ev) => (d.title = ev.target.value) }),
         h('div', { class: 'lb' }, isNew ? `New ${T.label}` : `Editing ${T.label}`, h('span', { class: 'faint kb-hint' }, ` · ${MOD}S to save · Esc to cancel`)))),
@@ -1639,7 +1647,7 @@ function watchtowerSummary() {
       h('div', { class: 'card' },
         h('div', { class: 'card-h' }, h('h3', null, 'Fix first'), h('span', { class: 'muted small' }, 'ranked by risk')),
         ranked.length ? ranked.map((x, i) => h('div', { class: 'fix' },
-          h('span', { class: 'rank mono' }, i + 1),
+          h('span', { class: 'rank mono' }, i + 1), avatar(x.e, 32),
           h('button', { type: 'button', class: 'fix-main', onClick: () => select(x.e.uuid.id) }, h('b', null, V.get(x.e, 'Title') || 'Untitled'), h('span', { class: 'muted small' }, why(x.e, x.iss[0]))),
           x.iss[0] === 'http' ? null : h('button', { type: 'button', class: 'btn sm', onClick: () => { S.sel = x.e.uuid.id; startEdit(x.e, { fix: x.iss[0] }); } }, x.iss[0] === 'answers' ? 'Fix' : 'Change')))
           : h('p', { class: 'muted' }, 'Nothing to fix right now.')),
@@ -1772,12 +1780,13 @@ function openSettings() {
     sel('Lock automatically after', 'autoLockMin', [[1, '1 minute'], [5, '5 minutes'], [10, '10 minutes'], [15, '15 minutes'], [30, '30 minutes'], [60, '1 hour'], [0, 'Never']]),
     sel('Clear copied passwords after', 'clipSec', [[15, '15 seconds'], [30, '30 seconds'], [60, '1 minute'], [90, '90 seconds'], [0, 'Never']]),
     sel('Generated security answers', 'answerStyle', [['words', 'Words (velvet harbor cactus)'], ['chars', 'Random characters']]),
-    h('div', { class: 'section-title' }, 'Site icons for KeePassXC'),
+    h('div', { class: 'section-title' }, 'Website icons'),
+    sel('Show logos', 'iconSource', [['server', 'Save in vault (icon server)'], ['ddg', 'DuckDuckGo, not saved'], ['off', 'Off, letters only']], () => renderAll()),
     h('label', { class: 'set-row' }, h('span', null, 'Your icon server'),
       h('input', { type: 'url', class: 'set-input', placeholder: 'https://icons.j0se.win', value: settings.iconServer, spellcheck: 'false', 'aria-label': 'Icon server URL',
         onChange: (ev) => { settings.iconServer = ev.target.value.trim(); saveSettings(); } })),
     h('div', { class: 'set-row' },
-      h('span', { class: 'small muted', ref: (el) => (iconMsg = el) }, 'Lockbox itself stays text-only. With an icon server set, it saves each site’s logo inside your .kdbx so KeePassXC and KeePassium show it.'),
+      h('span', { class: 'small muted', ref: (el) => (iconMsg = el) }, 'Downloads each site’s logo once and stores it in your .kdbx, so it works offline and shows in KeePassXC and KeePassium too.'),
       h('div', { class: 'row-btns' },
         h('button', { type: 'button', class: 'btn small', onClick: async () => {
           iconMsg.textContent = 'Testing…';
@@ -1790,7 +1799,7 @@ function openSettings() {
           try {
             const { found, total } = await getIcons(V.liveEntries(S.db), (n, t) => (iconMsg.textContent = `Getting icons… ${n} of ${t} sites`));
             iconMsg.textContent = total ? `Added icons for ${found} of ${total} sites.` : 'Every login with a website already has an icon.';
-            if (found) markDirty();
+            if (found) { settings.iconSource = 'server'; saveSettings(); markDirty(); renderAll(); }
           } catch (err) { iconMsg.textContent = err.message; }
           btn.disabled = false;
         } }, 'Get all icons'))),
