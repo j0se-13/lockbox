@@ -78,6 +78,17 @@ function icon(name, size = 18) {
   s.innerHTML = ICONS[name] || '';
   return s;
 }
+/** The Lockbox wordmark, Bankroll-style: a padlock mark and LOCK in white, BOX in the accent color. */
+function logo(size = 22) {
+  const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  s.setAttribute('viewBox', '0 0 32 32');
+  s.setAttribute('width', size + 6);
+  s.setAttribute('height', size + 6);
+  s.setAttribute('aria-hidden', 'true');
+  s.innerHTML = '<path d="M10 14V10a6 6 0 0 1 12 0v4" fill="none" stroke="var(--accent)" stroke-width="3.4"/><rect x="5" y="14" width="22" height="16" fill="var(--accent)"/><rect x="14.4" y="19" width="3.2" height="6.5" fill="#000" fill-opacity=".35"/>';
+  return h('span', { class: 'logo', style: `--lg:${size}px` }, s, h('b', null, 'Lock', h('span', null, 'box')));
+}
+
 const iconBtn = (name, title, onClick, cls = '') =>
   h('button', { type: 'button', class: `icon-btn ${cls}`, title, 'aria-label': title, onClick }, icon(name));
 
@@ -86,7 +97,8 @@ const DEFAULTS = {
   autoLockMin: 10,
   clipSec: 30,
   theme: 'system',
-  accent: 'blue',
+  accent: 'orange',
+  bg: 'warm', // dark background: 'warm' | 'graphite' | 'black'
   kpxcUnlock: 'on', // desktop: open KeePassXC unlocked when Lockbox unlocks
   kpxcOnLock: 'close', // 'close' | 'lock' | 'none'
   kpxcPath: '',
@@ -102,14 +114,17 @@ try {
   settings = { ...settings, ...s, gen: { ...settings.gen, ...(s.gen || {}) } };
 } catch {}
 function saveSettings() { try { localStorage.setItem('lockbox.settings', JSON.stringify(settings)); } catch {} }
+// v1.2 switched to the Bankroll look: move existing installs to its orange + warm background once
+if (!settings.look2) { settings.accent = 'orange'; settings.bg = 'warm'; settings.look2 = true; saveSettings(); }
 const ACCENTS = {
   blue: ['Blue', '#5aa2ff', '#2f6fd8'],
-  orange: ['Orange (Bankroll)', '#f28a35', '#c95f14'],
+  orange: ['Orange (Bankroll)', '#f28a35', '#d5661a'],
   teal: ['Teal', '#3ccfb4', '#0e8a77'],
   violet: ['Violet', '#b28cff', '#7552d6'],
 };
 function applyTheme() {
   document.documentElement.dataset.theme = settings.theme;
+  document.documentElement.dataset.bg = settings.bg || 'warm';
   const [, dark, light] = ACCENTS[settings.accent] || ACCENTS.blue;
   let st = document.getElementById('accent-style');
   if (!st) { st = document.createElement('style'); st.id = 'accent-style'; document.head.append(st); }
@@ -468,7 +483,7 @@ function lockScreen() {
   );
 
   const card = h('div', { class: 'lock-card' },
-    h('div', { class: 'brand' }, h('div', { class: 'brand-mark' }, icon('lock', 26)), h('div', null, h('h1', null, 'Lockbox'), h('p', null, 'Your passwords, in a KeePass file you own.'))),
+    h('div', { class: 'brand lock-brand' }, logo(34), h('p', null, 'Your passwords, in a KeePass file you own.')),
     create || p ? unlockForm() : h('div', { class: 'lock-choices' },
       h('button', { type: 'button', class: 'btn primary big', onClick: chooseVault }, 'Open a vault (.kdbx)'),
       h('button', { type: 'button', class: 'btn big', onClick: () => { S.lockMode = 'create'; renderLock(); } }, 'Create a new vault'),
@@ -793,7 +808,7 @@ function renderSidebar() {
   const side = $('#side');
   side.replaceChildren();
   add(side, [
-    h('div', { class: 'brand' }, h('span', { class: 'brand-mark sm' }, icon('lock', 15)), 'Lockbox'),
+    h('div', { class: 'brand' }, logo(22)),
     h('div', { class: 'vault-card' },
       h('span', { class: 'vault-name' }, db.meta.name || S.fileName.replace(/\.kdbx$/i, '')),
       h('span', { class: 'mono vault-file' }, `${live.length} items · ${S.fileName}`)),
@@ -1568,7 +1583,7 @@ const maskPw = (pw) => (pw.length <= 4 ? '••••' : `${pw.slice(0, 2)}${'�
 
 function watchtowerSummary() {
   const a = audit();
-  const kpi = (label, n, sub, cls) => h('div', { class: 'kpi' }, h('span', { class: 'lb' }, label), h('span', { class: `kpi-v mono ${n === 0 ? 'ok' : cls}` }, n), h('span', { class: 'mono faint small' }, sub));
+  const kpi = (label, n, sub, cls) => h('div', { class: 'kpi' }, h('span', { class: 'lb' }, label), h('span', { class: `kpi-v mono ${n === 0 ? 'ok' : n === '–' ? 'faint' : cls}` }, n), h('span', { class: 'mono faint small' }, sub));
   const order = ['leaked', 'weak', 'reused', 'expired', 'answers', 'http', 'old'];
   const ranked = [...a.byEntry.entries()]
     .map(([e, iss]) => ({ e, iss, r: Math.min(...iss.map((k) => order.indexOf(k))) }))
@@ -1783,6 +1798,7 @@ function openSettings() {
     h('div', { class: 'section-title' }, 'Appearance'),
     sel('Theme', 'theme', [['system', 'Match system'], ['light', 'Light'], ['dark', 'Dark']], applyTheme),
     sel('Accent color', 'accent', Object.entries(ACCENTS).map(([k, v]) => [k, v[0]]), applyTheme),
+    sel('Dark background', 'bg', [['warm', 'Warm (Bankroll)'], ['graphite', 'Graphite'], ['black', 'Black']], applyTheme),
     h('div', { class: 'section-title' }, 'This vault'),
     h('div', { class: 'set-info' },
       h('div', null, h('span', { class: 'muted' }, 'File '), S.fileName, S.handle ? '' : ' (downloads on save)'),
