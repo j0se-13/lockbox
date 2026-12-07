@@ -228,7 +228,7 @@ function modal(title, body, actions = []) {
     const close = (v) => { wrap.remove(); document.removeEventListener('keydown', onKey, true); resolve(v); };
     const onKey = (ev) => { if (ev.key === 'Escape') { ev.stopPropagation(); close(null); } };
     const wrap = h('div', { class: 'modal-wrap', onMousedown: (ev) => { if (ev.target === wrap) close(null); } },
-      h('div', { class: 'modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
+      h('div', { class: 'modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': title, tabindex: '-1' },
         h('div', { class: 'modal-head' }, h('h2', null, title), iconBtn('x', 'Close', () => close(null))),
         h('div', { class: 'modal-body' }, body),
         actions.length ? h('div', { class: 'modal-actions' },
@@ -238,7 +238,12 @@ function modal(title, body, actions = []) {
           } }, a.label))) : null));
     document.addEventListener('keydown', onKey, true);
     document.body.append(wrap);
-    setTimeout(() => wrap.querySelector('input,select,textarea,button.primary')?.focus(), 0);
+    setTimeout(() => {
+      // Put the cursor in a text box only when it's the first control (prompts); otherwise focus the dialog quietly.
+      const first = wrap.querySelector('.modal-body :is(input,select,textarea,button)');
+      const typing = first && first.matches('textarea, input:not([type=checkbox]):not([type=radio]):not([type=range]):not([readonly])');
+      (typing ? first : wrap.querySelector('.modal')).focus({ preventScroll: true });
+    }, 0);
   });
 }
 const confirmBox = (title, text, okLabel = 'OK', danger = false) =>
@@ -247,7 +252,7 @@ const confirmBox = (title, text, okLabel = 'OK', danger = false) =>
     { label: okLabel, value: true, cls: danger ? 'danger' : 'primary' },
   ]).then((v) => v === true);
 
-const PALETTE = ['#3a7bfd', '#e0633a', '#12a37f', '#a050e0', '#d4486e', '#d99a1e', '#1d97b8', '#6b6fe0', '#4c9a2a', '#c2563a'];
+const PALETTE = ['#4a6fa5', '#b0643f', '#3f8a72', '#7d5ea8', '#a8546a', '#a88a3e', '#3f8296', '#5f63a8', '#5f8a45', '#8c5a48'];
 function avatar(e, size = 32) {
   const type = V.typeOf(e);
   const title = V.get(e, 'Title') || '?';
@@ -372,7 +377,8 @@ async function openIconMenu(e) {
   const d = V.domainOf(V.get(e, 'URL'));
   const done = () => { markDirty(); renderAll(); };
   const actions = [];
-  if (d) actions.push({ label: 'Get from website', cls: 'primary', onClick: async () => {
+  if (d && !settings.iconServer.trim()) actions.push({ label: 'Icon settings…', onClick: () => { setTimeout(() => openSettings(), 0); } });
+  if (d && settings.iconServer.trim()) actions.push({ label: 'Get from website', cls: 'primary', onClick: async () => {
     try {
       const data = await fetchSiteIcon(d);
       if (!data) { toast(`No icon found for ${d}`, 'bad'); return false; }
@@ -404,7 +410,8 @@ function subtitle(e) {
   if (t === 'login') return V.get(e, 'UserName') || hostOf(V.get(e, 'URL'));
   if (t === 'card') { const n = V.get(e, 'Card Number').replace(/\D/g, ''); return n ? `${V.cardBrand(n) || 'CARD'} •••• ${n.slice(-4)}` : V.get(e, 'Cardholder Name'); }
   if (t === 'identity') return [V.get(e, 'First Name'), V.get(e, 'Last Name')].filter(Boolean).join(' ') || V.get(e, 'Email');
-  return V.get(e, 'Notes').split('\n')[0].slice(0, 60);
+  const n = V.get(e, 'Notes').trim();
+  return n ? `${n.split(/\s+/).length} words` : 'Empty note';
 }
 const fmtDate = (d) => (d ? new Date(d).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : '—');
 const fmtDay = (d) => (d ? new Date(d).toLocaleDateString(undefined, { dateStyle: 'medium' }) : '—');
@@ -819,7 +826,7 @@ function renderSidebar() {
       V.TYPE_KEYS.map((t) => item('type', { type: t }, V.TYPES[t].plural, count((e) => V.typeOf(e) === t))),
       item('otp', {}, '2FA codes', count((e) => !!V.otpOf(e))),
       h('div', { class: 'lb nav-head' }, 'Security'),
-      item('watch', {}, 'Watchtower', null, a.total ? h('span', { class: `pill ${scoreClass(a.score)}` }, a.score) : null),
+      item('watch', {}, 'Watchtower', null, a.byEntry.size ? h('span', { class: 'pill bad', title: `${a.byEntry.size} item${a.byEntry.size > 1 ? 's' : ''} need attention` }, a.byEntry.size) : null),
       h('button', { type: 'button', class: 'nav', onClick: () => openGenerator() }, h('span', { class: 'label' }, 'Password generator')),
       h('div', { class: 'lb nav-head' }, h('span', null, 'Folders'), iconBtn('plus', 'New folder', newFolder, 'tiny')),
       fs.length ? fs.map((f) => item('folder', { id: f.id }, f.name, live.filter((e) => inFolder(e, f.group)).length)) : h('div', { class: 'side-empty' }, 'No folders yet'),
@@ -966,8 +973,9 @@ function renderList() {
     if (!body.length) body = h('div', { class: 'list-empty' }, icon('shield', 30), h('p', null, 'Nothing to fix. Nice.'));
   } else if (!items.length) {
     body = h('div', { class: 'list-empty' }, icon(v.kind === 'trash' ? 'trash' : 'search', 30),
-      h('p', null, S.query ? 'No items match your search.' : v.kind === 'trash' ? 'Trash is empty.' : 'No items here yet.'),
-      !S.query && v.kind !== 'trash' && V.liveEntries(S.db).length ? h('button', { type: 'button', class: 'btn primary', onClick: () => startNew(v.kind === 'type' ? v.type : 'login') }, icon('plus', 15), 'New item') : null);
+      h('p', null, S.query ? `Nothing matches “${S.query}”.` : v.kind === 'trash' ? 'Trash is empty.' : v.kind === 'type' ? `No ${V.TYPES[v.type].plural.toLowerCase()} yet.` : v.kind === 'fav' ? 'Star an item to pin it here.' : v.kind === 'otp' ? 'Items with a one-time password show up here.' : 'Nothing here yet.'),
+      S.query ? h('button', { type: 'button', class: 'btn', onClick: () => { const q = $('#search'); if (q) { q.value = ''; q.dispatchEvent(new Event('input')); q.focus(); } } }, 'Clear search')
+        : v.kind === 'type' || v.kind === 'all' || v.kind === 'folder' ? h('button', { type: 'button', class: 'btn primary', onClick: () => startNew(v.kind === 'type' ? v.type : 'login') }, icon('plus', 15), v.kind === 'type' ? `New ${V.TYPES[v.type].label}` : 'New item') : null);
   } else if (S.query || v.kind === 'trash' || settings.sort === 'recent') {
     body = items.map((e) => listRow(e));
   } else if (settings.sort === 'risk') {
@@ -1465,12 +1473,13 @@ function editorView() {
       avatar((!isNew && V.findEntry(S.db, S.edit.entryId)) || { customData: new Map([['Lockbox.Type', { value: d.type }]]), fields: new Map([['Title', d.title || V.TYPES[d.type].label]]), tags: [] }, 60),
       h('div', { class: 'item-title' },
         input({ value: d.title, class: 'title-input', placeholder: `${T.label} name`, 'aria-label': 'Title', onInput: (ev) => (d.title = ev.target.value) }),
-        h('div', { class: 'lb' }, isNew ? `New ${T.label}` : `Editing ${T.label}`, h('span', { class: 'faint' }, ` · ${MOD}S to save · Esc to cancel`)))),
+        h('div', { class: 'lb' }, isNew ? `New ${T.label}` : `Editing ${T.label}`, h('span', { class: 'faint kb-hint' }, ` · ${MOD}S to save · Esc to cancel`)))),
     fieldEditors.length ? h('div', { class: 'section ed-main' }, fieldEditors) : null,
     questions,
-    custom,
-    h('div', { class: 'section' }, h('div', { class: 'section-title' }, 'Notes'),
+    d.type === 'note' ? null : custom,
+    h('div', { class: 'section' }, h('div', { class: 'section-title' }, d.type === 'note' ? 'Note' : 'Notes'),
       h('textarea', { rows: d.type === 'note' ? 12 : 4, value: d.notes, 'aria-label': 'Notes', placeholder: d.type === 'note' ? 'Write your note…' : 'Add a note', onInput: (ev) => (d.notes = ev.target.value) })),
+    d.type === 'note' ? custom : null,
     h('div', { class: 'section ed-grid' },
       h('div', { class: 'ed-field' }, h('label', { class: 'f-label' }, 'folder'),
         h('select', { 'aria-label': 'Folder', onChange: (ev) => (d.group = ev.target.value) }, folderOpts.map((f) => h('option', { value: f.id, selected: f.id === d.group }, f.name)))),
@@ -1893,6 +1902,11 @@ function openShortcuts() {
 }
 
 document.addEventListener('keydown', (ev) => {
+  if (ev.key === 'Escape' && document.querySelector('.menu.open')) {
+    document.querySelectorAll('.menu.open').forEach((m) => m.classList.remove('open'));
+    ev.preventDefault();
+    return;
+  }
   if (!S.db) return;
   const mod = ev.metaKey || ev.ctrlKey;
   const key = ev.key.toLowerCase();

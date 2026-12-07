@@ -543,3 +543,18 @@ h1, h2, h3, .card-h h3, .modal-head h2, .pagehead h1, .list-head h2, .item-title
 .empty-mark { border-color: var(--line); }
 .cardface { border: 1px solid rgba(255, 255, 255, 0.08); }
 .cf-chip { border-radius: 3px !important; }
+
+/* ---- polish v1.2.1 ---- */
+.modal:focus { outline: none; }
+.list-empty .btn { margin-top: 4px; }
+@media (max-width: 820px) {
+  .kb-hint { display: none; }
+  .meter { flex-wrap: wrap; row-gap: 4px; }
+  .meter-crack { white-space: normal; }
+  .modal-wrap { padding: 10px; place-items: start center; }
+  .modal { max-height: calc(100dvh - 20px); }
+  .set-row { flex-direction: column; align-items: stretch; gap: 6px; padding: 8px 0; }
+  .set-row select, .set-row input { width: 100%; }
+  .set-row > div, .set-row > .btns { justify-content: flex-start; }
+}
+@media (max-width: 820px) { .set-row .set-input { width: 100%; } }
